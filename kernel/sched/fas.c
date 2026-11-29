@@ -14,6 +14,7 @@
 
 #include <linux/kernel.h>
 #include <linux/init.h>
+#include <linux/moduleparam.h>
 #include <linux/cpufreq.h>
 #include <linux/cpu.h>
 #include <linux/ktime.h>
@@ -35,6 +36,12 @@
  */
 #define FAS_BOOST_FREQ_LO	1401600	/* <=90 Hz */
 #define FAS_BOOST_FREQ_HI	1804800	/* >90 Hz  */
+#define FAS_SILVER_IDLE_FLOOR	1075200	/* keeps Silver CPUs above fmin while screen on */
+
+static unsigned int silver_idle_floor_khz = FAS_SILVER_IDLE_FLOOR;
+module_param(silver_idle_floor_khz, uint, 0644);
+MODULE_PARM_DESC(silver_idle_floor_khz,
+		 "Screen-on minimum frequency floor (kHz) for Silver cluster (0=off)");
 
 #define FAS_INPUT_BOOST_MS	50
 #define FAS_ADAPTIVE_MULT	14
@@ -197,15 +204,22 @@ static int fas_cpu_notifier_cb(struct notifier_block *nb, unsigned long action,
 	if (test_bit(SCREEN_OFF, &b->state))
 		return NOTIFY_OK;
 
-	if (test_bit(INPUT_BOOST, &b->state) ||
-	    test_bit(CMDBATCH_BOOST, &b->state)) {
-		unsigned int fps = dsi_panel_get_refresh_rate();
+	{
+		unsigned int floor = READ_ONCE(silver_idle_floor_khz);
 
-		if (fps > 60) {
-			unsigned int freq = (fps <= 90) ?
-					    FAS_BOOST_FREQ_LO : FAS_BOOST_FREQ_HI;
-			cpufreq_verify_within_limits(policy, freq, UINT_MAX);
+		if (test_bit(INPUT_BOOST, &b->state) ||
+		    test_bit(CMDBATCH_BOOST, &b->state)) {
+			unsigned int fps = dsi_panel_get_refresh_rate();
+
+			if (fps > 60) {
+				unsigned int freq = (fps <= 90) ?
+						    FAS_BOOST_FREQ_LO : FAS_BOOST_FREQ_HI;
+				floor = max(floor, freq);
+			}
 		}
+
+		if (floor > 0)
+			cpufreq_verify_within_limits(policy, floor, UINT_MAX);
 	}
 
 	return NOTIFY_OK;
@@ -220,12 +234,12 @@ static int fas_drm_notifier_cb(struct notifier_block *nb, unsigned long action,
 	if (action != MSM_DRM_EARLY_EVENT_BLANK)
 		return NOTIFY_OK;
 
-	if (*blank == MSM_DRM_BLANK_UNBLANK) {
+	if (*blank == MSM_DRM_BLANK_UNBLANK)
 		clear_bit(SCREEN_OFF, &b->state);
-	} else {
+	else
 		set_bit(SCREEN_OFF, &b->state);
-		wake_up(&b->boost_waitq);
-	}
+
+	wake_up(&b->boost_waitq);
 
 	return NOTIFY_OK;
 }
@@ -386,6 +400,8 @@ static int __init fas_init(void)
 		pr_err("Failed to register input handler: %d\n", ret);
 		goto stop_thread;
 	}
+
+	fas_update_online_cpu_policy();
 
 	return 0;
 

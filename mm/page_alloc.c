@@ -321,7 +321,7 @@ compound_page_dtor * const compound_page_dtors[] = {
  */
 int min_free_kbytes = 1024;
 int user_min_free_kbytes = -1;
-int watermark_scale_factor = 100;
+int watermark_scale_factor = 150;
 
 /*
  * Extra memory for the system to try freeing. Used to temporarily
@@ -7307,6 +7307,11 @@ int __meminit init_per_zone_wmark_min(void)
 		min_free_kbytes = new_min_free_kbytes;
 		if (min_free_kbytes < 128)
 			min_free_kbytes = 128;
+#ifdef CONFIG_ANDROID
+		/* Keep higher reserve on >=3GB devices to prevent order-2 OOM kills. */
+		if (lowmem_kbytes >= (3UL << 20) && min_free_kbytes < 16384)
+			min_free_kbytes = 16384;
+#endif
 		if (min_free_kbytes > 65536)
 			min_free_kbytes = 65536;
 	} else {

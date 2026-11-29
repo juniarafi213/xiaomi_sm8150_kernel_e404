@@ -316,9 +316,9 @@ static enum oom_constraint constrained_alloc(struct oom_control *oc)
 	return CONSTRAINT_NONE;
 }
 
-static int oom_evaluate_task(struct task_struct *task, void *arg)
+static int oom_evaluate_task_filtered(struct task_struct *task,
+				      struct oom_control *oc, bool bg_only)
 {
-	struct oom_control *oc = arg;
 	unsigned long points;
 
 	if (oom_unkillable_task(task, NULL, oc->nodemask))
@@ -335,6 +335,12 @@ static int oom_evaluate_task(struct task_struct *task, void *arg)
 			goto next;
 		goto abort;
 	}
+
+#ifdef CONFIG_ANDROID
+	/* Prefer sacrificing background/service tasks before touching foreground/top-app. */
+	if (bg_only && task->signal->oom_score_adj <= 0)
+		goto next;
+#endif
 
 	/*
 	 * If task is allocating a lot of memory and has been marked to be
@@ -367,6 +373,11 @@ abort:
 	return 1;
 }
 
+static int oom_evaluate_task(struct task_struct *task, void *arg)
+{
+	return oom_evaluate_task_filtered(task, arg, false);
+}
+
 /*
  * Simple selection loop. We choose the process with the highest number of
  * 'points'. In case scan was aborted, oc->chosen is set to -1.
@@ -379,9 +390,17 @@ static void select_bad_process(struct oom_control *oc)
 		struct task_struct *p;
 
 		rcu_read_lock();
-		for_each_process(p)
-			if (oom_evaluate_task(p, oc))
-				break;
+#ifdef CONFIG_ANDROID
+		if (!is_sysrq_oom(oc)) {
+			for_each_process(p)
+				if (oom_evaluate_task_filtered(p, oc, true))
+					break;
+		}
+		if (!oc->chosen)
+#endif
+			for_each_process(p)
+				if (oom_evaluate_task_filtered(p, oc, false))
+					break;
 		rcu_read_unlock();
 	}
 

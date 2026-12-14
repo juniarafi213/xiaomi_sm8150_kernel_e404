@@ -174,12 +174,8 @@ static int cpu_notifier_cb(struct notifier_block *nb, unsigned long val,
 
 	zone = t->curr_zone;
 	if (zone && atomic_read(&switch_mode) == 0)
-		policy->max = get_throttle_freq(zone, policy->cpu);
-	else
-		policy->max = policy->user_policy.max;
-
-	if (policy->max < policy->min)
-		policy->min = policy->max;
+		cpufreq_verify_within_limits(policy, 0,
+					     get_throttle_freq(zone, policy->cpu));
 
 	return NOTIFY_OK;
 }

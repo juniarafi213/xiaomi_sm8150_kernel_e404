@@ -2817,6 +2817,31 @@ static struct input_handler rfx_input_handler = {
 	.id_table	= rfx_input_ids,
 };
 
+#ifdef CONFIG_E404_ATTRIBUTES
+static int rfx_effcpu_notifier(struct notifier_block *nb,
+			       unsigned long val, void *v)
+{
+	struct rfx_policy *p;
+	unsigned long flags, pflags;
+
+	spin_lock_irqsave(&rfx_policy_list_lock, flags);
+	list_for_each_entry(p, &rfx_policy_list, gov_node) {
+		raw_spin_lock_irqsave(&p->update_lock, pflags);
+		p->max_seen = READ_ONCE(p->policy->max);
+		rfx_reset_policy_locked(p);
+		raw_spin_unlock_irqrestore(&p->update_lock, pflags);
+	}
+	spin_unlock_irqrestore(&rfx_policy_list_lock, flags);
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block rfx_effcpu_nb = {
+	.notifier_call = rfx_effcpu_notifier,
+	.priority = 0,
+};
+#endif
+
 static int __init vorpal_gov_init(void)
 {
 	int ret;
@@ -2939,11 +2964,19 @@ static int __init vorpal_gov_init(void)
 	else
 		pr_warn("Vorpal: input handler registration failed\n");
 
+#ifdef CONFIG_E404_ATTRIBUTES
+	if (e404_register_effcpu_notifier(&rfx_effcpu_nb))
+		pr_warn("Vorpal: effcpu notifier registration failed\n");
+#endif
+
 	return 0;
 }
 
 static void __exit vorpal_gov_exit(void)
 {
+#ifdef CONFIG_E404_ATTRIBUTES
+	e404_unregister_effcpu_notifier(&rfx_effcpu_nb);
+#endif
 	if (rfx_input_registered)
 		input_unregister_handler(&rfx_input_handler);
 	cpufreq_unregister_governor(&vorpal_gov);

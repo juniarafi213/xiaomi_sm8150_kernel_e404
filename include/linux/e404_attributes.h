@@ -7,6 +7,7 @@
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
 #include <linux/sched.h>
+#include <linux/notifier.h>
 
 struct e404_attributes {
     bool effcpu;
@@ -37,5 +38,19 @@ extern int lyb_touch_up_thresh;
 extern int lyb_touch_tolerance;
 extern int lyb_touch_edge;
 extern int lyb_touch_resist_rf;
+
+#ifdef CONFIG_E404_ATTRIBUTES
+int e404_register_effcpu_notifier(struct notifier_block *nb);
+int e404_unregister_effcpu_notifier(struct notifier_block *nb);
+#else
+static inline int e404_register_effcpu_notifier(struct notifier_block *nb)
+{
+    return 0;
+}
+static inline int e404_unregister_effcpu_notifier(struct notifier_block *nb)
+{
+    return 0;
+}
+#endif
 
 #endif /* _E404_ATTRIBUTES_H */

@@ -1,6 +1,7 @@
 // E404 kernel helper by Project 113 (kvsnr113)
 
 #include <linux/e404_attributes.h>
+#include <linux/mutex.h>
 
 #ifdef CONFIG_E404_EFFCPU_DEFAULT
 bool early_effcpu = 1;
@@ -32,11 +33,24 @@ struct e404_attributes e404_data = {
     .batt_profile               = 0,
     .panel_width                = 70,
     .panel_height               = 155,
-    .effcpu                     = 1,
     .fas                        = 1,
 };
 
 static struct kobject *e404_kobj;
+static BLOCKING_NOTIFIER_HEAD(e404_effcpu_notifier_list);
+static DEFINE_MUTEX(e404_effcpu_lock);
+
+int e404_register_effcpu_notifier(struct notifier_block *nb)
+{
+    return blocking_notifier_chain_register(&e404_effcpu_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(e404_register_effcpu_notifier);
+
+int e404_unregister_effcpu_notifier(struct notifier_block *nb)
+{
+    return blocking_notifier_chain_unregister(&e404_effcpu_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(e404_unregister_effcpu_notifier);
 
 static int __init parse_e404_args(char *str)
 {
@@ -111,7 +125,35 @@ static ssize_t name##_store(struct kobject *kobj, struct kobj_attribute *attr, c
 } \
 static struct kobj_attribute name##_attr = __ATTR(name, 0664, name##_show, name##_store);
 
-E404_ATTR_RO(effcpu);
+static ssize_t effcpu_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf) {
+    return sprintf(buf, "%d\n", READ_ONCE(e404_data.effcpu));
+}
+
+static ssize_t effcpu_store(struct kobject *kobj, struct kobj_attribute *attr,
+                            const char *buf, size_t count) {
+    bool val, old_val;
+    int ret;
+
+    ret = kstrtobool(buf, &val);
+    if (ret)
+        return ret;
+
+    mutex_lock(&e404_effcpu_lock);
+    old_val = READ_ONCE(e404_data.effcpu);
+    if (val != old_val) {
+        WRITE_ONCE(e404_data.effcpu, val);
+        pr_info("E404: effcpu changed from %d to %d\n", old_val, val);
+        blocking_notifier_call_chain(&e404_effcpu_notifier_list,
+                                     val ? 1 : 0, NULL);
+        if (e404_kobj)
+            sysfs_notify(e404_kobj, "prop", "effcpu");
+    }
+    mutex_unlock(&e404_effcpu_lock);
+
+    return count;
+}
+
+static struct kobj_attribute effcpu_attr = __ATTR(effcpu, 0664, effcpu_show, effcpu_store);
 E404_ATTR_RO(rom_type);
 E404_ATTR_RO(dtbo_type);
 E404_ATTR_RO(batt_profile);

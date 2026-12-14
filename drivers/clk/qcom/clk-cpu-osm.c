@@ -31,6 +31,7 @@
 #include <linux/uaccess.h>
 #include <linux/sched.h>
 #include <linux/cpufreq.h>
+#include <linux/notifier.h>
 #include <linux/fie.h>
 #include <linux/slab.h>
 #include <dt-bindings/clock/qcom,cpucc-sm8150.h>
@@ -103,34 +104,11 @@ static const unsigned long osm_freq_max_normal[] = {
 	[3] = 2956800000UL,
 };
 
-static const unsigned long osm_freq_min_eff[] = {
-	[0] = 300000000UL,
-	[1] = 883200000UL,
-	[2] = 825600000UL,
-	[3] = 844800000UL,
-};
-
-static const unsigned long osm_freq_max_eff[] = {
-	[0] = ULONG_MAX,
-	[1] = 1710600000UL,
-	[2] = 2249200000UL,
-	[3] = 2555000000UL,
-};
+#define E404_EFFCPU_LITTLE_MAX_KHZ	1708800U
+#define E404_EFFCPU_BIG_MAX_KHZ		2246400U
+#define E404_EFFCPU_PRIME_MAX_KHZ	2553600U
 
 #ifdef CONFIG_E404_ATTRIBUTES
-static const unsigned int e404_little_freqs_eff[] = {
-883200, 979200, 1075200, 1171200, 1344000, 1420800, 1612800, 1708800,
-};
-static const unsigned int e404_big_freqs_eff[] = {
-825600, 940800, 1056000, 1171200, 1382400,
-1478400, 1574400, 1670400, 1766400, 1862400, 1958400, 
-2054400, 2150400, 2246400,
-};
-static const unsigned int e404_prime_freqs_eff[] = {
-844800, 960000, 1075200, 1190400, 1401600,
-1516800, 1632000, 1747200, 1862400, 1977600, 2073600,
-2265600, 2361600, 2457600, 2553600,
-};
 static const unsigned int e404_little_freqs_def[] = {
 883200, 979200, 1075200, 1171200, 1248000, 1344000, 1420800, 1516800,
 1612800, 1708800, 1804800,
@@ -149,28 +127,15 @@ static const unsigned int e404_prime_freqs_def[] = {
 static const unsigned int *e404_get_freq_table(unsigned int cpu,
 						unsigned int *size)
 {
-	if (e404_data.effcpu) {
-		if (cpu <= 3) {
-			*size = ARRAY_SIZE(e404_little_freqs_eff);
-			return e404_little_freqs_eff;
-		} else if (cpu <= 6) {
-			*size = ARRAY_SIZE(e404_big_freqs_eff);
-			return e404_big_freqs_eff;
-		} else {
-			*size = ARRAY_SIZE(e404_prime_freqs_eff);
-			return e404_prime_freqs_eff;
-		}
+	if (cpu <= 3) {
+		*size = ARRAY_SIZE(e404_little_freqs_def);
+		return e404_little_freqs_def;
+	} else if (cpu <= 6) {
+		*size = ARRAY_SIZE(e404_big_freqs_def);
+		return e404_big_freqs_def;
 	} else {
-		if (cpu <= 3) {
-			*size = ARRAY_SIZE(e404_little_freqs_def);
-			return e404_little_freqs_def;
-		} else if (cpu <= 6) {
-			*size = ARRAY_SIZE(e404_big_freqs_def);
-			return e404_big_freqs_def;
-		} else {
-			*size = ARRAY_SIZE(e404_prime_freqs_def);
-			return e404_prime_freqs_def;
-		}
+		*size = ARRAY_SIZE(e404_prime_freqs_def);
+		return e404_prime_freqs_def;
 	}
 }
 
@@ -760,14 +725,6 @@ static const struct em_freq_power em_silver_def[] = {
 	{ 1804800,  187 },
 };
 
-static const struct em_freq_power em_silver_eff[] = {
-	{ 1171200,  126 },
-	{ 1344000,  150 },
-	{ 1420800,  149 },
-	{ 1612800,  166 },
-	{ 1708800,  178 },
-};
-
 static const struct em_freq_power em_gold_def[] = {
 	{  825600,  192 },
 	{  940800,  218 },
@@ -784,23 +741,6 @@ static const struct em_freq_power em_gold_def[] = {
 	{ 2150400,  729 },
 	{ 2246400,  815 },
 	{ 2419200,  966 },
-};
-
-static const struct em_freq_power em_gold_eff[] = {
-	{  825600,  192 },
-	{  940800,  218 },
-	{ 1056000,  245 },
-	{ 1171200,  278 },
-	{ 1382400,  330 },
-	{ 1478400,  380 },
-	{ 1574400,  393 },
-	{ 1670400,  424 },
-	{ 1766400,  477 },
-	{ 1862400,  527 },
-	{ 1958400,  574 },
-	{ 2054400,  640 },
-	{ 2150400,  729 },
-	{ 2246400,  815 },
 };
 
 static const struct em_freq_power em_prime_def[] = {
@@ -827,39 +767,17 @@ static const struct em_freq_power em_prime_def[] = {
 	{ 2956800, 1285 },
 };
 
-static const struct em_freq_power em_prime_eff[] = {
-	{  844800,  171 },
-	{  960000,  245 },
-	{ 1075200,  269 },
-	{ 1190400,  292 },
-	{ 1305600,  322 },
-	{ 1401600,  351 },
-	{ 1516800,  389 },
-	{ 1632000,  431 },
-	{ 1747200,  464 },
-	{ 1862400,  490 },
-	{ 1977600,  544 },
-	{ 2073600,  576 },
-	{ 2169600,  688 },
-	{ 2265600,  724 },
-	{ 2361600,  773 },
-	{ 2457600,  849 },
-	{ 2553600,  933 },
-};
-
 static const struct em_freq_power *osm_em_get_table(int cpu, unsigned int *size)
 {
-	bool eff = e404_data.effcpu;
-
 	if (cpu <= 3) {
-		if (eff) { *size = ARRAY_SIZE(em_silver_eff); return em_silver_eff; }
-		else     { *size = ARRAY_SIZE(em_silver_def); return em_silver_def; }
+		*size = ARRAY_SIZE(em_silver_def);
+		return em_silver_def;
 	} else if (cpu <= 6) {
-		if (eff) { *size = ARRAY_SIZE(em_gold_eff); return em_gold_eff; }
-		else     { *size = ARRAY_SIZE(em_gold_def); return em_gold_def; }
+		*size = ARRAY_SIZE(em_gold_def);
+		return em_gold_def;
 	} else {
-		if (eff) { *size = ARRAY_SIZE(em_prime_eff); return em_prime_eff; }
-		else     { *size = ARRAY_SIZE(em_prime_def); return em_prime_def; }
+		*size = ARRAY_SIZE(em_prime_def);
+		return em_prime_def;
 	}
 }
 
@@ -898,6 +816,30 @@ static void osm_register_em(struct cpufreq_policy *policy)
 #else
 static inline void osm_register_em(struct cpufreq_policy *policy) {}
 #endif /* CONFIG_ENERGY_MODEL */
+
+static unsigned int osm_effcpu_max_freq(unsigned int cpu)
+{
+	if (cpu <= 3)
+		return E404_EFFCPU_LITTLE_MAX_KHZ;
+	else if (cpu <= 6)
+		return E404_EFFCPU_BIG_MAX_KHZ;
+	return E404_EFFCPU_PRIME_MAX_KHZ;
+}
+
+static unsigned int osm_calc_boost_max_index(struct cpufreq_policy *policy)
+{
+	struct cpufreq_frequency_table *pos;
+	unsigned int cap = READ_ONCE(e404_data.effcpu) ?
+		osm_effcpu_max_freq(policy->cpu) : UINT_MAX;
+	unsigned int max_idx = 0;
+
+	cpufreq_for_each_valid_entry(pos, policy->freq_table) {
+		if (pos->frequency <= cap)
+			max_idx = pos - policy->freq_table;
+	}
+
+	return max_idx;
+}
 
 static int osm_cpufreq_cpu_init(struct cpufreq_policy *policy)
 {
@@ -989,11 +931,7 @@ static int osm_cpufreq_cpu_init(struct cpufreq_policy *policy)
 	policy->driver_data = c;
 
 	{
-		unsigned int cpu, max_idx = 0;
-		struct cpufreq_frequency_table *pos;
-
-		cpufreq_for_each_valid_entry(pos, policy->freq_table)
-			max_idx = pos - policy->freq_table;
+		unsigned int cpu, max_idx = osm_calc_boost_max_index(policy);
 
 		for_each_cpu(cpu, policy->cpus) {
 			per_cpu(osm_boost_pcpu, cpu).c = c;
@@ -1051,6 +989,63 @@ static struct cpufreq_driver qcom_osm_cpufreq_driver = {
 	.name		= "osm-cpufreq",
 	.attr		= osm_cpufreq_attr,
 	.boost_enabled	= true,
+};
+
+static int osm_effcpu_cpufreq_notifier(struct notifier_block *nb,
+				       unsigned long val, void *data)
+{
+	struct cpufreq_policy *policy = data;
+
+	if (val != CPUFREQ_ADJUST)
+		return NOTIFY_DONE;
+
+	if (READ_ONCE(e404_data.effcpu))
+		cpufreq_verify_within_limits(policy, 0,
+					     osm_effcpu_max_freq(policy->cpu));
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block osm_effcpu_cpufreq_nb = {
+	.notifier_call = osm_effcpu_cpufreq_notifier,
+	.priority = -100,
+};
+
+static int osm_effcpu_mode_notifier(struct notifier_block *nb,
+				    unsigned long val, void *v)
+{
+	cpumask_t visited;
+	unsigned int cpu;
+
+	cpumask_clear(&visited);
+	get_online_cpus();
+	for_each_online_cpu(cpu) {
+		struct cpufreq_policy *policy;
+		unsigned int max_idx, c_cpu;
+
+		if (cpumask_test_cpu(cpu, &visited))
+			continue;
+
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy)
+			continue;
+
+		cpumask_or(&visited, &visited, policy->related_cpus);
+		max_idx = osm_calc_boost_max_index(policy);
+		for_each_cpu(c_cpu, policy->related_cpus)
+			per_cpu(osm_boost_pcpu, c_cpu).max_index = max_idx;
+		cpufreq_cpu_put(policy);
+
+		cpufreq_update_policy(cpu);
+	}
+	put_online_cpus();
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block osm_effcpu_mode_nb = {
+	.notifier_call = osm_effcpu_mode_notifier,
+	.priority = 10,
 };
 
 static u32 find_voltage(struct clk_osm *c, unsigned long rate)
@@ -1386,16 +1381,11 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 		.get_cpu_cycle_counter = clk_osm_get_cpu_cycle_counter,
 	};
 
-	/* select frequency table based on effcpu cmdline param */
-	if (e404_data.effcpu) {
-		osm_freq_min = osm_freq_min_eff;
-		osm_freq_max = osm_freq_max_eff;
-		pr_info("e404: effcpu enabled, using reduced frequency table\n");
-	} else {
-		osm_freq_min = osm_freq_min_normal;
-		osm_freq_max = osm_freq_max_normal;
-		pr_info("e404: effcpu disabled, using full frequency table\n");
-	}
+	/* always populate full frequency table; effcpu is enforced dynamically */
+	osm_freq_min = osm_freq_min_normal;
+	osm_freq_max = osm_freq_max_normal;
+	pr_info("e404: using full OSM frequency table (dynamic effcpu=%d)\n",
+		READ_ONCE(e404_data.effcpu));
 
 	clk_data = devm_kzalloc(&pdev->dev, sizeof(struct clk_onecell_data),
 								GFP_KERNEL);
@@ -1499,9 +1489,21 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 	register_cpu_cycle_counter_cb(&cycle_counter_cb);
 	put_online_cpus();
 
-	rc = cpufreq_register_driver(&qcom_osm_cpufreq_driver);
+	rc = cpufreq_register_notifier(&osm_effcpu_cpufreq_nb,
+				       CPUFREQ_POLICY_NOTIFIER);
 	if (rc)
+		pr_warn("e404: failed to register cpufreq notifier, rc=%d\n", rc);
+
+	rc = cpufreq_register_driver(&qcom_osm_cpufreq_driver);
+	if (rc) {
+		cpufreq_unregister_notifier(&osm_effcpu_cpufreq_nb,
+					    CPUFREQ_POLICY_NOTIFIER);
 		goto provider_err;
+	}
+
+	rc = e404_register_effcpu_notifier(&osm_effcpu_mode_nb);
+	if (rc)
+		pr_warn("e404: failed to register effcpu mode notifier, rc=%d\n", rc);
 
 	rc = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE, "osm-cpufreq:online",
 				       cpuhp_osm_online, NULL);
@@ -1550,6 +1552,9 @@ subsys_initcall(clk_cpu_osm_init);
 
 static void __exit clk_cpu_osm_exit(void)
 {
+	e404_unregister_effcpu_notifier(&osm_effcpu_mode_nb);
+	cpufreq_unregister_notifier(&osm_effcpu_cpufreq_nb,
+				    CPUFREQ_POLICY_NOTIFIER);
 	platform_driver_unregister(&clk_cpu_osm_driver);
 }
 module_exit(clk_cpu_osm_exit);

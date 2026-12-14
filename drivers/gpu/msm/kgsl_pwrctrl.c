@@ -798,6 +798,52 @@ static int _get_nearest_pwrlevel(struct kgsl_pwrctrl *pwr, unsigned int clock)
 	return -ERANGE;
 }
 
+static struct kgsl_device *e404_kgsl_dev;
+
+static void kgsl_apply_effcpu_locked(struct kgsl_device *device, bool eff)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	unsigned int target_level;
+	int eff_level;
+
+	if (eff) {
+		eff_level = _get_nearest_pwrlevel(pwr, 585000000);
+		target_level = (eff_level >= 0) ? (unsigned int)eff_level : 2U;
+	} else {
+		target_level = 0;
+	}
+
+	if (target_level > pwr->min_pwrlevel)
+		target_level = pwr->min_pwrlevel;
+
+	pwr->max_pwrlevel = target_level;
+	if (pwr->default_pwrlevel < pwr->max_pwrlevel)
+		pwr->default_pwrlevel = pwr->max_pwrlevel;
+
+	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
+	pr_info("kgsl: e404 effcpu=%d, max_pwrlevel=%u (%u Hz)\n",
+		eff, pwr->max_pwrlevel, pwr->pwrlevels[pwr->max_pwrlevel].gpu_freq);
+}
+
+static int kgsl_effcpu_notifier(struct notifier_block *nb,
+				unsigned long val, void *v)
+{
+	struct kgsl_device *device = e404_kgsl_dev;
+
+	if (!device)
+		return NOTIFY_DONE;
+
+	mutex_lock(&device->mutex);
+	kgsl_apply_effcpu_locked(device, !!val);
+	mutex_unlock(&device->mutex);
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block kgsl_effcpu_nb = {
+	.notifier_call = kgsl_effcpu_notifier,
+};
+
 static void kgsl_pwrctrl_max_clock_set(struct kgsl_device *device, int val)
 {
 	struct kgsl_pwrctrl *pwr;
@@ -2533,6 +2579,10 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 			goto error_cleanup_pwr_limit;
 		}
 	}
+	if (!result && !e404_kgsl_dev) {
+		e404_kgsl_dev = device;
+		e404_register_effcpu_notifier(&kgsl_effcpu_nb);
+	}
 	return result;
 
 error_cleanup_pwr_limit:
@@ -2564,6 +2614,11 @@ void kgsl_pwrctrl_close(struct kgsl_device *device)
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
 	KGSL_PWR_INFO(device, "close device %d\n", device->id);
+
+	if (e404_kgsl_dev == device) {
+		e404_unregister_effcpu_notifier(&kgsl_effcpu_nb);
+		e404_kgsl_dev = NULL;
+	}
 
 	cx_ipeak_unregister(pwr->gpu_cx_ipeak);
 

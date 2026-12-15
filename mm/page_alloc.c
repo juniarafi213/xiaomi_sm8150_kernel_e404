@@ -321,7 +321,7 @@ compound_page_dtor * const compound_page_dtors[] = {
  */
 int min_free_kbytes = 1024;
 int user_min_free_kbytes = -1;
-int watermark_scale_factor = 150;
+int watermark_scale_factor = 10;
 
 /*
  * Extra memory for the system to try freeing. Used to temporarily
@@ -7195,6 +7195,23 @@ static void __setup_per_zone_wmarks(void)
 	unsigned long lowmem_pages = 0;
 	struct zone *zone;
 	unsigned long flags;
+	int eff_wsf = watermark_scale_factor;
+
+#ifdef CONFIG_ANDROID
+	/*
+	 * Android sets extra_free_kbytes (pages_low) to size the low-watermark
+	 * headroom, while some vendor init scripts also write a high
+	 * watermark_scale_factor (e.g. 120) intended for kernels without
+	 * extra_free_kbytes.  Adding both inflates WMARK_LOW/HIGH above
+	 * 110/180 MB on 6 GB devices and causes lmkd to kill cached apps
+	 * prematurely ("low watermark is breached") despite gigabytes of
+	 * MemAvailable.  Cap the effective scale factor to the upstream
+	 * default (10 = 0.1%) whenever extra_free_kbytes is active so kswapd
+	 * keeps a clean low->high band without double-counting.
+	 */
+	if (extra_free_kbytes && eff_wsf > 10)
+		eff_wsf = 10;
+#endif
 
 	/* Calculate total number of !ZONE_HIGHMEM pages */
 	for_each_zone(zone) {
@@ -7240,8 +7257,7 @@ static void __setup_per_zone_wmarks(void)
 		 * ensure a minimum size on small systems.
 		 */
 		min = max_t(u64, min >> 2,
-			    mult_frac(zone->managed_pages,
-				      watermark_scale_factor, 10000));
+			    mult_frac(zone->managed_pages, eff_wsf, 10000));
 
 		zone->watermark[WMARK_LOW]  = min_wmark_pages(zone) +
 					low + min;
@@ -7308,9 +7324,9 @@ int __meminit init_per_zone_wmark_min(void)
 		if (min_free_kbytes < 128)
 			min_free_kbytes = 128;
 #ifdef CONFIG_ANDROID
-		/* Keep higher reserve on >=3GB devices to prevent order-2 OOM kills. */
-		if (lowmem_kbytes >= (3UL << 20) && min_free_kbytes < 16384)
-			min_free_kbytes = 16384;
+		/* Keep modest reserve on >=3GB devices for order-2 atomic allocations. */
+		if (lowmem_kbytes >= (3UL << 20) && min_free_kbytes < 11584)
+			min_free_kbytes = 11584;
 #endif
 		if (min_free_kbytes > 65536)
 			min_free_kbytes = 65536;

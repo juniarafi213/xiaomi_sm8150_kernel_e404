@@ -7370,26 +7370,18 @@ int min_free_kbytes_sysctl_handler(struct ctl_table *table, int write,
 int watermark_scale_factor_sysctl_handler(struct ctl_table *table, int write,
 		void *buffer, size_t *length, loff_t *ppos)
 {
-	int rc;
-
+	/*
+	 * Some vendor post_boot scripts overwrite this knob after boot (e.g.
+	 * write 120 and later 1).  Keep the tuned 6 GB value locked by parsing
+	 * writes into a temporary variable and discarding them; they still
+	 * succeed from userspace's point of view.
+	 */
 	if (write) {
 		int dummy = watermark_scale_factor;
 		struct ctl_table tmp = *table;
 
 		tmp.data = &dummy;
-		rc = proc_dointvec_minmax(&tmp, write, buffer, length, ppos);
-		if (rc)
-			return rc;
-
-		/*
-		 * Consume vendor init writes (commonly 120) without raising the
-		 * tuned ceiling above WATERMARK_SCALE_FACTOR_MAX.  Lower values
-		 * remain adjustable at runtime.
-		 */
-		if (dummy <= WATERMARK_SCALE_FACTOR_MAX)
-			watermark_scale_factor = dummy;
-		setup_per_zone_wmarks();
-		return 0;
+		return proc_dointvec_minmax(&tmp, write, buffer, length, ppos);
 	}
 
 	return proc_dointvec_minmax(table, write, buffer, length, ppos);

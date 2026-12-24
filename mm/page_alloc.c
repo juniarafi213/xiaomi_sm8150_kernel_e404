@@ -321,7 +321,8 @@ compound_page_dtor * const compound_page_dtors[] = {
  */
 int min_free_kbytes = 1024;
 int user_min_free_kbytes = -1;
-int watermark_scale_factor = 10;
+#define WATERMARK_SCALE_FACTOR_MAX 30
+int watermark_scale_factor = WATERMARK_SCALE_FACTOR_MAX;
 
 /*
  * Extra memory for the system to try freeing. Used to temporarily
@@ -7197,21 +7198,17 @@ static void __setup_per_zone_wmarks(void)
 	unsigned long flags;
 	int eff_wsf = watermark_scale_factor;
 
-#ifdef CONFIG_ANDROID
 	/*
-	 * Android sets extra_free_kbytes (pages_low) to size the low-watermark
-	 * headroom, while some vendor init scripts also write a high
-	 * watermark_scale_factor (e.g. 120) intended for kernels without
-	 * extra_free_kbytes.  Adding both inflates WMARK_LOW/HIGH above
-	 * 110/180 MB on 6 GB devices and causes lmkd to kill cached apps
-	 * prematurely ("low watermark is breached") despite gigabytes of
-	 * MemAvailable.  Cap the effective scale factor to the upstream
-	 * default (10 = 0.1%) whenever extra_free_kbytes is active so kswapd
-	 * keeps a clean low->high band without double-counting.
+	 * Vendor init scripts commonly write a high watermark_scale_factor
+	 * (e.g. 120) intended for kernels without extra_free_kbytes.  Adding
+	 * that to extra_free_kbytes inflates WMARK_LOW/HIGH far above the
+	 * intended 6 GB headroom and causes lmkd to kill cached apps
+	 * prematurely ("low watermark is breached") despite plenty of
+	 * MemAvailable.  Cap the effective factor at 30 so kswapd keeps a
+	 * conservative but responsive low->high band on 6 GB devices.
 	 */
-	if (extra_free_kbytes && eff_wsf > 10)
-		eff_wsf = 10;
-#endif
+	if (eff_wsf > WATERMARK_SCALE_FACTOR_MAX)
+		eff_wsf = WATERMARK_SCALE_FACTOR_MAX;
 
 	/* Calculate total number of !ZONE_HIGHMEM pages */
 	for_each_zone(zone) {
@@ -7375,14 +7372,27 @@ int watermark_scale_factor_sysctl_handler(struct ctl_table *table, int write,
 {
 	int rc;
 
-	rc = proc_dointvec_minmax(table, write, buffer, length, ppos);
-	if (rc)
-		return rc;
+	if (write) {
+		int dummy = watermark_scale_factor;
+		struct ctl_table tmp = *table;
 
-	if (write)
+		tmp.data = &dummy;
+		rc = proc_dointvec_minmax(&tmp, write, buffer, length, ppos);
+		if (rc)
+			return rc;
+
+		/*
+		 * Consume vendor init writes (commonly 120) without raising the
+		 * tuned ceiling above WATERMARK_SCALE_FACTOR_MAX.  Lower values
+		 * remain adjustable at runtime.
+		 */
+		if (dummy <= WATERMARK_SCALE_FACTOR_MAX)
+			watermark_scale_factor = dummy;
 		setup_per_zone_wmarks();
+		return 0;
+	}
 
-	return 0;
+	return proc_dointvec_minmax(table, write, buffer, length, ppos);
 }
 
 #ifdef CONFIG_NUMA

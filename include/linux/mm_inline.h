@@ -23,6 +23,17 @@ static inline int page_is_file_cache(struct page *page)
 	return !PageSwapBacked(page);
 }
 
+/**
+ * page_flags_is_file_cache - should the page be on a file LRU or anon LRU?
+ * @flags: The page's flags.
+ *
+ * Just like page_is_file_cache but take the page flags directly instead.
+ */
+static inline int page_flags_is_file_cache(unsigned long flags)
+{
+	return !(flags & BIT(PG_swapbacked));
+}
+
 static __always_inline void __update_lru_size(struct lruvec *lruvec,
 				enum lru_list lru, enum zone_type zid,
 				int nr_pages)
@@ -127,6 +138,16 @@ static inline int lru_tier_from_refs(int refs)
 	return order_base_2(refs + 1);
 }
 
+static inline void page_clear_lru_refs(struct page *page)
+{
+	unsigned long old_flags, new_flags;
+
+	do {
+		new_flags = old_flags = READ_ONCE(page->flags);
+		new_flags &= ~(LRU_REFS_MASK | LRU_REFS_FLAGS);
+	} while (cmpxchg(&page->flags, old_flags, new_flags) != old_flags);
+}
+
 static inline bool lru_gen_is_active(struct lruvec *lruvec, int gen)
 {
 	unsigned long max_seq = lruvec->lrugen.max_seq;
@@ -215,6 +236,8 @@ static inline bool lru_gen_add_page(struct lruvec *lruvec, struct page *page, bo
 		VM_BUG_ON_PAGE(new_flags & LRU_GEN_MASK, page);
 
 		/* see the comment on MIN_NR_GENS */
+		if (new_flags & BIT(PG_active))
+			new_flags &= ~(LRU_REFS_MASK | BIT(PG_referenced));
 		new_flags &= ~(LRU_GEN_MASK | BIT(PG_active));
 		new_flags |= (gen + 1UL) << LRU_GEN_PGOFF;
 	} while (cmpxchg(&page->flags, old_flags, new_flags) != old_flags);

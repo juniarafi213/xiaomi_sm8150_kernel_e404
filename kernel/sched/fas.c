@@ -188,6 +188,29 @@ static int fas_boost_thread(void *data)
 	return 0;
 }
 
+static void fas_apply_floor(struct cpufreq_policy *policy, unsigned int floor)
+{
+	struct cpufreq_frequency_table *pos;
+
+	if (floor <= policy->min || floor > policy->max)
+		return;
+
+	/*
+	 * Table verification raises max if no frequency fits the new range.
+	 * Skip an incompatible floor so FAS never relaxes a policy cap.
+	 */
+	if (policy->freq_table) {
+		cpufreq_for_each_valid_entry(pos, policy->freq_table) {
+			if (pos->frequency >= floor && pos->frequency <= policy->max)
+				break;
+		}
+		if (pos->frequency == CPUFREQ_TABLE_END)
+			return;
+	}
+
+	policy->min = floor;
+}
+
 static int fas_cpu_notifier_cb(struct notifier_block *nb, unsigned long action,
 			       void *data)
 {
@@ -204,22 +227,16 @@ static int fas_cpu_notifier_cb(struct notifier_block *nb, unsigned long action,
 	if (test_bit(SCREEN_OFF, &b->state))
 		return NOTIFY_OK;
 
-	{
-		unsigned int floor = READ_ONCE(silver_idle_floor_khz);
+	fas_apply_floor(policy, READ_ONCE(silver_idle_floor_khz));
 
-		if (test_bit(INPUT_BOOST, &b->state) ||
-		    test_bit(CMDBATCH_BOOST, &b->state)) {
-			unsigned int fps = dsi_panel_get_refresh_rate();
+	if (test_bit(INPUT_BOOST, &b->state) ||
+	    test_bit(CMDBATCH_BOOST, &b->state)) {
+		unsigned int hz = dsi_panel_get_refresh_rate();
 
-			if (fps > 60) {
-				unsigned int freq = (fps <= 90) ?
-						    FAS_BOOST_FREQ_LO : FAS_BOOST_FREQ_HI;
-				floor = max(floor, freq);
-			}
-		}
-
-		if (floor > 0)
-			cpufreq_verify_within_limits(policy, floor, UINT_MAX);
+		if (hz > 90)
+			fas_apply_floor(policy, FAS_BOOST_FREQ_HI);
+		else if (hz > 60)
+			fas_apply_floor(policy, FAS_BOOST_FREQ_LO);
 	}
 
 	return NOTIFY_OK;

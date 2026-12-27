@@ -36,7 +36,7 @@
  */
 #define FAS_BOOST_FREQ_LO	1401600	/* <=90 Hz */
 #define FAS_BOOST_FREQ_HI	1804800	/* >90 Hz  */
-#define FAS_SILVER_IDLE_FLOOR	1075200	/* keeps Silver CPUs above fmin while screen on */
+#define FAS_SILVER_IDLE_FLOOR	0	/* No floor between boosts */
 
 static unsigned int silver_idle_floor_khz = FAS_SILVER_IDLE_FLOOR;
 module_param(silver_idle_floor_khz, uint, 0644);

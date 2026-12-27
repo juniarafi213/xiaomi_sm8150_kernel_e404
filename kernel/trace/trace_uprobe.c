@@ -938,7 +938,16 @@ probe_event_enable(struct trace_uprobe *tu, struct trace_event_file *file,
 		goto err_flags;
 
 	tu->consumer.filter = filter;
+	/* Both tracefs and local perf uprobes hold the path until teardown. */
+	if (!tu->path.dentry) {
+		ret = -EINVAL;
+		goto err_buffer;
+	}
 	tu->inode = d_real_inode(tu->path.dentry);
+	if (!tu->inode) {
+		ret = -EINVAL;
+		goto err_buffer;
+	}
 	ret = uprobe_register(tu->inode, tu->offset, &tu->consumer);
 	if (ret)
 		goto err_buffer;
@@ -946,6 +955,7 @@ probe_event_enable(struct trace_uprobe *tu, struct trace_event_file *file,
 	return 0;
 
  err_buffer:
+	tu->inode = NULL;
 	uprobe_buffer_disable();
 
  err_flags:
@@ -1377,7 +1387,6 @@ struct trace_event_call *
 create_local_trace_uprobe(char *name, unsigned long offs, bool is_return)
 {
 	struct trace_uprobe *tu;
-	struct inode *inode;
 	struct path path;
 	int ret;
 
@@ -1385,31 +1394,29 @@ create_local_trace_uprobe(char *name, unsigned long offs, bool is_return)
 	if (ret)
 		return ERR_PTR(ret);
 
-	inode = igrab(d_inode(path.dentry));
-	path_put(&path);
-
-	if (!inode || !S_ISREG(inode->i_mode)) {
-		iput(inode);
+	if (!d_is_reg(path.dentry)) {
+		path_put(&path);
 		return ERR_PTR(-EINVAL);
 	}
 
-	/*
-	 * local trace_kprobes are not added to probe_list, so they are never
-	 * searched in find_trace_kprobe(). Therefore, there is no concern of
-	 * duplicated name "DUMMY_EVENT" here.
-	 */
+	/* Local probes are not on uprobe_list, so the name can be reused. */
 	tu = alloc_trace_uprobe(UPROBE_EVENT_SYSTEM, "DUMMY_EVENT", 0,
 				is_return);
 
 	if (IS_ERR(tu)) {
 		pr_info("Failed to allocate trace_uprobe.(%d)\n",
 			(int)PTR_ERR(tu));
+		path_put(&path);
 		return ERR_CAST(tu);
 	}
 
 	tu->offset = offs;
-	tu->inode = inode;
+	tu->path = path;
 	tu->filename = kstrdup(name, GFP_KERNEL);
+	if (!tu->filename) {
+		ret = -ENOMEM;
+		goto error;
+	}
 	init_trace_event_call(tu, &tu->tp.call);
 
 	if (set_print_fmt(&tu->tp, is_ret_probe(tu)) < 0) {

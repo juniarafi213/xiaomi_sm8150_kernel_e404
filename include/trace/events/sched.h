@@ -419,7 +419,7 @@ TRACE_EVENT(sched_load_balance_nohz_kick,
 		__entry->misfit_task_load	= cpu_rq(cpu)->misfit_task_load;
 		__entry->cpu_overutil		= cpu_overutilized(cpu);
 		__entry->kick_cpu		= kick_cpu;
-		__entry->nohz_flags		= *nohz_flags(kick_cpu);
+		__entry->nohz_flags		= atomic_read(nohz_flags(kick_cpu));
 	),
 
 	TP_printk("cpu=%d nr_run=%u misfit_task_load=%lu overutilized=%d kick_cpu=%d nohz_flags=0x%lx",
@@ -1140,7 +1140,8 @@ TRACE_EVENT(core_ctl_set_busy,
 		__entry->busy = busy;
 		__entry->old_is_busy = old_is_busy;
 		__entry->is_busy = is_busy;
-		__entry->high_irqload = sched_cpu_high_irqload(cpu);
+		/* This scheduler has no WALT high-IRQ classification. */
+		__entry->high_irqload = false;
 	),
 	TP_printk("cpu=%u, busy=%u, old_is_busy=%u, new_is_busy=%u high_irqload=%d",
 		  __entry->cpu, __entry->busy, __entry->old_is_busy,
@@ -1386,8 +1387,9 @@ TRACE_EVENT(sched_util_est_task,
 		__entry->pid			= tsk->pid;
 		__entry->cpu                    = task_cpu(tsk);
 		__entry->util_avg               = avg->util_avg;
-		__entry->est_enqueued           = avg->util_est.enqueued;
-		__entry->est_ewma               = avg->util_est.ewma;
+		/* Keep both trace fields for the single task estimate. */
+		__entry->est_ewma = READ_ONCE(avg->util_est) & ~UTIL_AVG_UNCHANGED;
+		__entry->est_enqueued = __entry->est_ewma;
 	),
 
 	TP_printk("comm=%s pid=%d cpu=%d util_avg=%u util_est_ewma=%u util_est_enqueued=%u",
@@ -1417,7 +1419,7 @@ TRACE_EVENT(sched_util_est_cpu,
 	TP_fast_assign(
 		__entry->cpu			= cpu;
 		__entry->util_avg		= cfs_rq->avg.util_avg;
-		__entry->util_est_enqueued	= cfs_rq->avg.util_est.enqueued;
+		__entry->util_est_enqueued	= READ_ONCE(cfs_rq->avg.util_est);
 	),
 
 	TP_printk("cpu=%d util_avg=%u util_est_enqueued=%u",
@@ -1457,11 +1459,12 @@ TRACE_EVENT(sched_cpu_util,
 		__entry->capacity		= capacity_of(cpu);
 		__entry->capacity_orig		= capacity_orig_of(cpu);
 		__entry->idle_state		= idle_get_state_idx(cpu_rq(cpu));
-		__entry->irqload		= sched_irqload(cpu);
+		/* Report PELT IRQ utilization; no WALT threshold is defined. */
+		__entry->irqload		= cpu_util_irq(cpu_rq(cpu));
 		__entry->online			= cpu_online(cpu);
-		__entry->isolated		= cpu_isolated(cpu);
+		__entry->isolated		= !housekeeping_cpu(cpu, HK_FLAG_DOMAIN);
 		__entry->reserved		= is_reserved(cpu);
-		__entry->high_irq_load		= sched_cpu_high_irqload(cpu);
+		__entry->high_irq_load		= 0;
 	),
 
 	TP_printk("cpu=%d nr_running=%d cpu_util=%ld cpu_util_cum=%ld capacity_curr=%u capacity=%u capacity_orig=%u idle_state=%d irqload=%llu online=%u, isolated=%u, reserved=%u, high_irq_load=%u",

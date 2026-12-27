@@ -35,7 +35,7 @@ BPF_PROG_TYPE(BPF_PROG_TYPE_SK_MSG, sk_msg,
 BPF_PROG_TYPE(BPF_PROG_TYPE_FLOW_DISSECTOR, flow_dissector,
 	      struct __sk_buff, struct bpf_flow_dissector)
 #endif
-/* Tracepoint prog types always available (stub ops in kernel/bpf/tp_stub.c) */
+/* Without BPF events, kernel/bpf/tp_stub.c supplies the tracepoint ops. */
 BPF_PROG_TYPE(BPF_PROG_TYPE_TRACEPOINT, tracepoint,
 	      __u64, u64)
 BPF_PROG_TYPE(BPF_PROG_TYPE_RAW_TRACEPOINT, raw_tracepoint,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <linux/types.h>
+#include <linux/mutex.h>
 #include <dsp/apr_audio-v2.h>
 #include <mius/mius_data_io.h>
 #include <linux/delay.h>
@@ -35,6 +36,8 @@ typedef struct afe_mi_ultrasound_state {
 	atomic_t *ptr_status;
 	atomic_t *ptr_state;
 	wait_queue_head_t *ptr_wait;
+	/* Serializes access to the shared AFE command state and response. */
+	struct mutex *ptr_afe_apr_lock;
 	int timeout_ms;
 } afe_mi_ultrasound_state_t;
 

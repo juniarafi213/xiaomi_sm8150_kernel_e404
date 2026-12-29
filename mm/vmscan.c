@@ -3968,11 +3968,11 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
 	struct lru_gen_mm_walk *walk;
 	int young = 0;
 	unsigned long bitmap[BITS_TO_LONGS(MIN_LRU_BATCH)] = {};
-	struct mem_cgroup *memcg = page_memcg(pvmw->page);
+	struct mem_cgroup *memcg;
 	struct pglist_data *pgdat = page_pgdat(pvmw->page);
-	struct lruvec *lruvec = mem_cgroup_lruvec(pgdat, memcg);
-	DEFINE_MAX_SEQ(lruvec);
-	int old_gen, new_gen = lru_gen_from_seq(max_seq);
+	struct lruvec *lruvec;
+	unsigned long max_seq;
+	int old_gen, new_gen;
 	int type;
 
 	lockdep_assert_held(pvmw->ptl);
@@ -3980,6 +3980,16 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
 
 	if (spin_is_contended(pvmw->ptl))
 		return;
+
+	rcu_read_lock();
+	memcg = page_memcg_rcu(pvmw->page);
+	/* Uncharged pages have no memcg lruvec; keep the normal rmap path. */
+	if (!mem_cgroup_disabled() && !memcg)
+		goto out;
+
+	lruvec = mem_cgroup_lruvec(pgdat, memcg);
+	max_seq = READ_ONCE(lruvec->lrugen.max_seq);
+	new_gen = lru_gen_from_seq(max_seq);
 
 	start = max(pvmw->address & PMD_MASK, pvmw->vma->vm_start);
 	end = min(pvmw->address | ~PMD_MASK, pvmw->vma->vm_end - 1) + 1;
@@ -3997,7 +4007,6 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
 
 	pte = pvmw->pte - (pvmw->address - start) / PAGE_SIZE;
 
-	rcu_read_lock();
 	arch_enter_lazy_mmu_mode();
 
 	for (i = 0, addr = start; addr != end; i++, addr += PAGE_SIZE) {
@@ -4042,7 +4051,6 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
 	}
 
 	arch_leave_lazy_mmu_mode();
-	rcu_read_unlock();
 
 	/* feedback from rmap walkers to page table walkers */
 	if (suitable_to_scan(i, young))
@@ -4053,12 +4061,12 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
 	if (!walk && bitmap_weight(bitmap, MIN_LRU_BATCH) < PAGEVEC_SIZE) {
 		for_each_set_bit(i, bitmap, MIN_LRU_BATCH)
 			activate_page(pte_page(pte[i]));
-		return;
+		goto out;
 	}
 
 	/* page_update_gen() requires stable page_memcg() */
 	if (!mem_cgroup_trylock_pages(memcg))
-		return;
+		goto out;
 
 	if (!walk) {
 		spin_lock_irq(&pgdat->lru_lock);
@@ -4084,6 +4092,8 @@ void lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
 		spin_unlock_irq(&pgdat->lru_lock);
 
 	mem_cgroup_unlock_pages();
+out:
+	rcu_read_unlock();
 }
 
 /******************************************************************************

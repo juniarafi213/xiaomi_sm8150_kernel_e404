@@ -8,6 +8,7 @@
 #include <linux/cpu.h>
 #include <linux/cpufreq.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -64,9 +65,12 @@ static void thermal_throttle_worker(struct work_struct *work)
 	struct thermal_drv *t = container_of(to_delayed_work(work), typeof(*t),
 					     throttle_work);
 	struct thermal_zone *new_zone, *old_zone;
+	struct thermal_zone_device *sensor;
 	int temp = 0, temp_gpu = 0;
 	s64 temp_total = 0, temp_avg = 0;
-	short i = 0;
+	unsigned int cpu;
+	int nr_cpus = num_possible_cpus();
+	int i, ret;
 
 	/* Skip throttling entirely during the first 120s of boot */
 	if (unlikely(ktime_get_boottime_ns() < 120ULL * NSEC_PER_SEC)) {
@@ -94,17 +98,30 @@ static void thermal_throttle_worker(struct work_struct *work)
 	}
 
 	/* Store average temperature of all CPU cores */
-	for (i; i < NR_CPUS; i++) {
-		char zone_name[15];
-		sprintf(zone_name, "cpu-1-%i-usr", i);
-		thermal_zone_get_temp(thermal_zone_get_zone_by_name(zone_name), &temp);
+	for_each_possible_cpu(cpu) {
+		char zone_name[THERMAL_NAME_LENGTH];
+
+		snprintf(zone_name, sizeof(zone_name), "cpu-1-%u-usr", cpu);
+		sensor = thermal_zone_get_zone_by_name(zone_name);
+		ret = thermal_zone_get_temp(sensor, &temp);
+		if (ret) {
+			pr_warn_ratelimited("Cannot read %s: %d; keeping limits\n",
+					    zone_name, ret);
+			goto requeue;
+		}
 		temp_total += temp;
 	}
 
-	temp_avg = temp_total / NR_CPUS;
+	temp_avg = div_s64(temp_total, nr_cpus);
 
 	/* Checking GPU temperature */
-	thermal_zone_get_temp(thermal_zone_get_zone_by_name("gpuss-0-usr"), &temp_gpu);
+	sensor = thermal_zone_get_zone_by_name("gpuss-0-usr");
+	ret = thermal_zone_get_temp(sensor, &temp_gpu);
+	if (ret) {
+		pr_warn_ratelimited("Cannot read GPU temperature: %d; keeping limits\n",
+				    ret);
+		goto requeue;
+	}
 
 	/* (Number of CPUs * 8) + current temp of the GPU,
 	   this will add an overlay on top of the current cpu
@@ -113,17 +130,16 @@ static void thermal_throttle_worker(struct work_struct *work)
 	   games or GPU heavy tasks while maintaining good CPU
 	   performance in CPU only tasks */
 
-	if (temp_gpu >= 71000)
-		/* GPU started to get hot, using base values
-		   so throttling is not so agressive at this point. */
-		temp_avg = (temp_total + 35000) / NR_CPUS;
-	else if (temp_gpu >= 73000)
-		temp_avg = (temp_total + 55000) / NR_CPUS;
+	if (temp_gpu >= 78000)
+		temp_avg = div_s64(temp_total + temp_gpu, nr_cpus);
 	else if (temp_gpu >= 76000)
-		temp_avg = (temp_total + 65000) / NR_CPUS;
-	else if (temp_gpu >= 78000)
-		temp_avg = (temp_total + temp_gpu) / NR_CPUS;
-		
+		temp_avg = div_s64(temp_total + 65000, nr_cpus);
+	else if (temp_gpu >= 73000)
+		temp_avg = div_s64(temp_total + 55000, nr_cpus);
+	else if (temp_gpu >= 71000)
+		/* Apply the smallest offset when the GPU first gets hot. */
+		temp_avg = div_s64(temp_total + 35000, nr_cpus);
+
 	old_zone = t->curr_zone;
 	new_zone = NULL;
 
@@ -149,6 +165,7 @@ static void thermal_throttle_worker(struct work_struct *work)
 		update_online_cpu_policy();
 	}
 
+requeue:
 	queue_delayed_work(t->wq, &t->throttle_work, t->poll_jiffies);
 }
 
